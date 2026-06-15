@@ -441,12 +441,12 @@ class App:
         opts.pack(fill="x", padx=16, pady=(0, 4))
         self._checkbox(opts, "Parent mode (each subfolder = a volume)",
                        self.opt_parent, command=self._on_parent_toggle)
-        self._checkbox(opts, "Also generate legacy HTML", self.opt_html)
         self._checkbox(opts, "Skip already-processed volumes",
                        self.opt_skip, command=self._on_parent_toggle)
         opts2 = tk.Frame(self.root, bg=BG)
         opts2.pack(fill="x", padx=16, pady=(0, 6))
-        self._checkbox(opts2, "Force CPU (slower, most compatible)", self.opt_cpu)
+        self._checkbox(opts2, "Also generate legacy HTML", self.opt_html)
+        self._checkbox(opts2, "Force CPU", self.opt_cpu)
         self._checkbox(opts2, "Re-run OCR (ignore cache)", self.opt_recache)
 
         # Tree of queued volumes

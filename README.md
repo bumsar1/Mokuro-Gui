@@ -8,7 +8,7 @@ No terminal — drop your manga volume folders, click **Run OCR**, and get
 `.mokuro` files (and optional legacy HTML) next to each volume, ready to read at
 [reader.mokuro.app](https://reader.mokuro.app).
 
-![logo](logo.png)
+![Mokuro screenshot](screenshot.png)
 
 ## Why use it
 
@@ -80,4 +80,9 @@ spawned `mokuro`/`pip` call is arch-prefixed.
 
 - `mokuro_app.py` — the app
 - `make_logo.py` — regenerates `logo.png`
+- `make_screenshot.py` — regenerates `screenshot.png`
 - `build_app.sh` — builds `Mokuro.app`
+
+## License
+
+MIT — see [LICENSE](LICENSE).
