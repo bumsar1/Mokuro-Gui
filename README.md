@@ -16,6 +16,8 @@ No terminal — drop your manga volume folders, click **Run OCR**, and get
 - **Faster batching:** every dropped volume goes through a *single* `mokuro`
   invocation, so the ~400 MB OCR model loads only once (vs. once per volume).
 - **Skip already-processed volumes** when re-running a library.
+- **Export to `.cbz`** — bundle each volume (images + its `.mokuro`) into a
+  standalone comic archive for e-readers, without touching the originals.
 - **Stop** a run mid-way; **Open in reader.mokuro.app**; reveal results in Finder.
 - Forces **arm64** end-to-end so the Apple-Silicon PyTorch stack actually loads.
 
@@ -63,9 +65,32 @@ click, a few minutes (it downloads the OCR engine once). It pins your existing
 ### Buttons
 
 - **Run OCR** — process the queue (skipped/processed rows are marked).
-- **Stop** — terminate the running OCR (kills the whole process group).
-- **Open reader** — open reader.mokuro.app in your browser.
+- **Stop** — terminate the running OCR or export.
+- **Export cbz** — see below.
+- **Clear** — empty the queue.
 - **Reveal** — open the output folder(s) in Finder.
+- **Reader** — open reader.mokuro.app in your browser.
+
+## Export to .cbz (for e-readers)
+
+**Export cbz** bundles each queued volume into `<parent>/CBZ/<name>.cbz`,
+containing the volume's images (in page order) plus its `.mokuro`:
+
+```
+Vol 04.cbz
+├── Vol 04/001.jpg …   (sorted)
+└── Vol 04.mokuro
+```
+
+Your original folders and `.mokuro` files are left untouched — you get both.
+The right-click menu on a row also has *Export as cbz* for a single volume.
+
+Notes:
+- **Kindle can't open `.cbz` directly** — convert with
+  [Kindle Comic Converter](https://github.com/ciromattia/kcc) (to
+  `.azw3`/`.epub`), or use a `.cbz`-capable reader such as KOReader.
+- Kindle shows only the **images**; the bundled `.mokuro` (text hover with
+  Yomitan) is used by mokuro-compatible readers, not by Kindle.
 
 ## How architecture is handled
 

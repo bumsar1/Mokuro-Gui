@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import zipfile
 from tkinter import ttk
 from pathlib import Path
 
@@ -365,8 +366,8 @@ class App:
     def __init__(self):
         self.root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
         self.root.title("Mokuro")
-        self.root.geometry("720x680")
-        self.root.minsize(600, 540)
+        self.root.geometry("790x680")
+        self.root.minsize(660, 540)
         self.root.configure(bg=BG)
 
         self._queue: dict[Path, str] = {}        # path → tree iid
@@ -502,9 +503,9 @@ class App:
         bar.pack(fill="x", padx=14, pady=10)
         self.status_lbl = tk.Label(bar, text=self._initial_status(),
                                    font=(FONT, 11), bg=BG, fg=DIM,
-                                   anchor="w", wraplength=200)
+                                   anchor="w", wraplength=180)
         self.status_lbl.pack(side="left", fill="x", expand=True)
-        # Packed right-to-left, so visual order is: Reader Reveal Clear Stop Run
+        # Packed right-to-left → visual order: Reader Reveal ExportCBZ Clear Stop Run
         self.run_btn = ttk.Button(bar, text="Run OCR", style="Primary.TButton",
                                   state="disabled", command=self._run_ocr)
         self.run_btn.pack(side="right")
@@ -514,10 +515,13 @@ class App:
         self.clear_btn = ttk.Button(bar, text="Clear", style="Secondary.TButton",
                                     state="disabled", command=self._clear)
         self.clear_btn.pack(side="right", padx=(6, 0))
+        self.export_btn = ttk.Button(bar, text="Export cbz", style="Secondary.TButton",
+                                     state="disabled", command=self._export_cbz)
+        self.export_btn.pack(side="right", padx=(6, 0))
         self.reveal_btn = ttk.Button(bar, text="Reveal", style="Secondary.TButton",
                                      state="disabled", command=self._reveal_all)
         self.reveal_btn.pack(side="right", padx=(6, 0))
-        self.reader_btn = ttk.Button(bar, text="Open reader", style="Secondary.TButton",
+        self.reader_btn = ttk.Button(bar, text="Reader", style="Secondary.TButton",
                                      state="disabled", command=self._open_reader)
         self.reader_btn.pack(side="right", padx=(6, 0))
 
@@ -637,6 +641,8 @@ class App:
             menu.add_command(label="Open in reader.mokuro.app",
                              command=self._open_reader)
             menu.add_separator()
+        menu.add_command(label="Export as cbz",
+                         command=lambda: self._start_export([path]))
         menu.add_command(label=f"Remove “{path.name}”",
                          command=lambda: self._remove(path))
         menu.tk_popup(event.x_root, event.y_root)
@@ -870,6 +876,99 @@ class App:
         subprocess.Popen(["open", READER_URL])
         self._set_status("Opened reader.mokuro.app — drag your .mokuro file in", DIM)
 
+    # ── Export cbz ──────────────────────────────────────────────────────────
+
+    def _volume_images(self, v: Path) -> list[Path]:
+        """Sorted image files in a volume, excluding the OCR cache + junk."""
+        try:
+            imgs = [p for p in v.rglob("*")
+                    if p.is_file() and p.suffix.lower() in IMG_EXT
+                    and "_ocr" not in p.parts and not p.name.startswith(".")]
+        except OSError:
+            return []
+        return sorted(imgs, key=lambda p: str(p).lower())
+
+    def _export_cbz(self):
+        self._start_export(list(self._queue))
+
+    def _start_export(self, paths):
+        """Bundle each volume into <parent>/CBZ/<name>.cbz — images + its
+        .mokuro. Originals are left untouched (you get both)."""
+        if self._running or not paths:
+            return
+        parent_mode = self.opt_parent.get()
+        vols, seen = [], set()
+        for path in paths:
+            for v in self._target_volumes(path, parent_mode):
+                if v.is_dir() and v not in seen:
+                    seen.add(v)
+                    vols.append(v)
+        jobs = [(v, self._volume_images(v)) for v in vols]
+        jobs = [(v, imgs) for v, imgs in jobs if imgs]
+        if not jobs:
+            self._set_status("No image volumes to export", ERR_CLR)
+            return
+
+        self._running = True
+        self._stop = False
+        self._clear_log()
+        self.progress.configure(value=0)
+        self.progress.pack(fill="x", padx=14, pady=(6, 0))
+        self._refresh_buttons()
+        threading.Thread(target=self._export_worker, args=(jobs,), daemon=True).start()
+
+    def _export_worker(self, jobs):
+        total = sum(len(imgs) for _, imgs in jobs) or 1
+        done = 0
+        made, out_dirs = [], set()
+        for v, imgs in jobs:
+            if self._stop:
+                break
+            out_dir = v.parent / "CBZ"
+            out_dir.mkdir(exist_ok=True)
+            out = out_dir / f"{v.name}.cbz"
+            part = out_dir / f"{v.name}.cbz.part"
+            mok = mokuro_file_for(v)
+            note = "" if mok.exists() else "  (no .mokuro — images only)"
+            self._set_status(f"Exporting {v.name}.cbz …", DIM)
+            self._log(f"→ CBZ/{v.name}.cbz  ({len(imgs)} pages){note}\n")
+            try:
+                with zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as z:
+                    if mok.exists():
+                        z.write(mok, mok.name)
+                    for img in imgs:
+                        if self._stop:
+                            break
+                        z.write(img, f"{v.name}/{img.relative_to(v)}")
+                        done += 1
+                        self._set_progress(int(done * 100 / total))
+                if self._stop:
+                    part.unlink(missing_ok=True)
+                    break
+                part.replace(out)
+                made.append(out)
+                out_dirs.add(out_dir)
+            except Exception as e:  # noqa: BLE001
+                self._log(f"  ✗ {e}\n")
+                part.unlink(missing_ok=True)
+        self.root.after(0, lambda: self._finish_export(made, out_dirs, self._stop))
+
+    def _finish_export(self, made, out_dirs, stopped):
+        self.progress.stop()
+        self.progress.pack_forget()
+        self._running = False
+        self._stop = False
+        n = len(made)
+        if stopped:
+            self._set_status(f"■  Stopped  ·  {n} cbz written", WARN_CLR)
+        elif n:
+            self._set_status(f"✓  {n} cbz exported → CBZ/", OK_CLR)
+        else:
+            self._set_status("✗  nothing exported — see log", ERR_CLR)
+        for d in out_dirs:
+            subprocess.Popen(["open", str(d)])
+        self._refresh_buttons()
+
     def _on_double_click(self, event):
         iid = self.tree.identify_row(event.y)
         if not iid or self.tree.parent(iid):
@@ -890,6 +989,8 @@ class App:
             state="normal" if (n and ready and not self._running) else "disabled")
         self.stop_btn.configure(state="normal" if self._running else "disabled")
         self.clear_btn.configure(
+            state="normal" if (n and not self._running) else "disabled")
+        self.export_btn.configure(
             state="normal" if (n and not self._running) else "disabled")
         has_results = bool(self._results)
         self.reveal_btn.configure(state="normal" if has_results else "disabled")
