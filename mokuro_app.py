@@ -172,6 +172,22 @@ def subvolumes(parent: Path) -> list[Path]:
     return out
 
 
+def _hf_model_cached(repo: str = "kha-white/manga-ocr-base") -> bool:
+    """True if the manga-ocr model is already in the HF cache, so we can run
+    fully offline. Avoids the online 'is there a newer revision?' HEAD check,
+    which hangs/504s during a Hugging Face outage (and slows every run)."""
+    if os.environ.get("HF_HUB_CACHE"):
+        base = Path(os.environ["HF_HUB_CACHE"])
+    elif os.environ.get("HF_HOME"):
+        base = Path(os.environ["HF_HOME"]) / "hub"
+    else:
+        base = Path.home() / ".cache/huggingface/hub"
+    snaps = base / ("models--" + repo.replace("/", "--")) / "snapshots"
+    if not snaps.exists():
+        return False
+    return any(snaps.glob("*/model.safetensors")) or any(snaps.glob("*/pytorch_model.bin"))
+
+
 def _missing_pip() -> list[str]:
     """pip packages the app needs but that aren't importable yet."""
     missing = []
@@ -706,9 +722,19 @@ class App:
         env = {**os.environ,
                "PATH": "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", ""),
                "PYTHONUNBUFFERED": "1"}
+        cached = _hf_model_cached()
+        if cached:
+            # Model already downloaded → run offline so a Hugging Face outage
+            # (504s on the revision check) can't block a local OCR run.
+            env["HF_HUB_OFFLINE"] = "1"
+            env["TRANSFORMERS_OFFLINE"] = "1"
         # Paths first, then =-form flags, so fire never mis-parses a path.
         cmd = base + [str(v) for v in vols] + flags
-        self._set_status("Running mokuro …  (first run downloads the model)", DIM)
+        self._set_status(
+            "Running mokuro (offline — cached model) …" if cached
+            else "Running mokuro …  (first run downloads the model)", DIM)
+        if cached:
+            self._log("• using cached OCR model (offline)\n")
         self._log(f"$ {' '.join(cmd)}\n")
         rc = 1
         try:
